@@ -1,0 +1,171 @@
+name: Caligo Modeler release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão no formato MAJOR.MINOR.PATCH, sem o prefixo v'
+        required: true
+        type: string
+
+concurrency:
+  group: caligo-modeler-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout do canal de releases
+        uses: actions/checkout@v5
+        with:
+          path: hub
+
+      - name: Checkout do código do aplicativo
+        uses: actions/checkout@v5
+        with:
+          repository: KizuriStudio/caligo-modeler
+          ref: main
+
+      - name: Testes do núcleo C++ (host)
+        run: |
+          cmake -S core -B build-host -DCALIGO_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host -j"$(nproc)"
+          ./build-host/caligo_tests
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar SDK, NDK e CMake
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+
+      - name: Preparar versão e chave de produção
+        env:
+          CALIGO_KEYSTORE_B64: ${{ secrets.CALIGO_KEYSTORE_B64 }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          VERSION_NAME="${VERSION_INPUT#v}"
+          if ! [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Versão inválida: $VERSION_INPUT (use MAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
+          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          echo "CALIGO_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "CALIGO_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "CALIGO_KEYSTORE_PATH=$RUNNER_TEMP/caligo-release.keystore" >> "$GITHUB_ENV"
+          echo "CALIGO_REQUIRE_PRODUCTION_SIGNING=true" >> "$GITHUB_ENV"
+          if [ -z "$CALIGO_KEYSTORE_B64" ]; then
+            echo "Secret CALIGO_KEYSTORE_B64 ausente"
+            exit 1
+          fi
+          printf '%s' "$CALIGO_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/caligo-release.keystore"
+          chmod 600 "$RUNNER_TEMP/caligo-release.keystore"
+          ls -l "$RUNNER_TEMP/caligo-release.keystore"
+          echo "Versão: $VERSION_NAME (código $VERSION_CODE)"
+
+      - name: Build APK release assinado
+        env:
+          CALIGO_KEYSTORE_PASSWORD: ${{ secrets.CALIGO_KEYSTORE_PASSWORD }}
+          CALIGO_KEY_ALIAS: ${{ secrets.CALIGO_KEY_ALIAS }}
+          CALIGO_KEY_PASSWORD: ${{ secrets.CALIGO_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk CaligoModeler.apk
+          ls -lh CaligoModeler.apk
+
+      - name: Conferir assinatura e gerar SHA-256
+        run: |
+          APKSIGNER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/34.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs CaligoModeler.apk
+          sha256sum CaligoModeler.apk | tee sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaligoModeler-${{ env.CALIGO_VERSION_NAME }}
+          path: |
+            CaligoModeler.apk
+            sha256.txt
+          if-no-files-found: error
+
+      - name: Publicar release e atualizar manifesto
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALIGO_VERSION_NAME: ${{ env.CALIGO_VERSION_NAME }}
+          CALIGO_VERSION_CODE: ${{ env.CALIGO_VERSION_CODE }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="caligo-modeler-v${CALIGO_VERSION_NAME}"
+          SHA256="$(cut -d' ' -f1 sha256.txt)"
+          SIZE_BYTES="$(stat -c%s CaligoModeler.apk)"
+          SIZE_MB="$(awk -v b="$SIZE_BYTES" 'BEGIN { printf "%.1f", b / 1048576 }' | tr . ,)"
+
+          cat > release-notes.md <<EOF
+          Caligo Modeler ${CALIGO_VERSION_NAME} para Android.
+
+          Requisitos: Android 8.0 (API 26) ou superior com OpenGL ES 3.2. O aplicativo abre em modo paisagem.
+
+          Arquivo: CaligoModeler.apk (${SIZE_MB} MB)
+          SHA-256: ${SHA256}
+
+          Instalação: baixe o APK no aparelho e permita a instalação de aplicativos desconhecidos para o navegador ou gerenciador de arquivos usado no download. Confirme a instalação.
+
+          Quem testou versões de desenvolvimento deve desinstalar essa versão antes de instalar a estável, porque a assinatura de produção é diferente. Arquivos exportados em Downloads/CaligoModeler não são apagados.
+
+          Depois de instalada a versão estável, as próximas atualizações podem ser feitas pelo próprio aplicativo em Ajuda > Atualizações.
+          EOF
+
+          if gh release view "$RELEASE_TAG" -R KizuriStudio/releases >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" CaligoModeler.apk -R KizuriStudio/releases --clobber
+            gh release edit "$RELEASE_TAG" -R KizuriStudio/releases --title "Caligo Modeler ${CALIGO_VERSION_NAME}" --notes-file release-notes.md --latest
+          else
+            gh release create "$RELEASE_TAG" CaligoModeler.apk -R KizuriStudio/releases --title "Caligo Modeler ${CALIGO_VERSION_NAME}" --notes-file release-notes.md --latest
+          fi
+
+          python3 - hub <<'PY'
+          import datetime
+          import json
+          import os
+          import sys
+
+          root = sys.argv[1]
+          version = os.environ["CALIGO_VERSION_NAME"]
+          sha = open("sha256.txt", encoding="utf-8").read().split()[0].strip()
+          data = {
+              "versionCode": int(os.environ["CALIGO_VERSION_CODE"]),
+              "versionName": version,
+              "packageName": "me.kizuristudio.caligomodeler",
+              "apkUrl": f"https://github.com/KizuriStudio/releases/releases/download/caligo-modeler-v{version}/CaligoModeler.apk",
+              "sha256": sha,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+          }
+          os.makedirs(os.path.join(root, "caligo-modeler"), exist_ok=True)
+          path = os.path.join(root, "caligo-modeler", "latest.json")
+          with open(path, "w", encoding="utf-8") as handle:
+              json.dump(data, handle, ensure_ascii=False, indent=2)
+              handle.write("\n")
+          PY
+
+          git -C hub rm -q --ignore-unmatch latest.json
+          git -C hub add caligo-modeler/latest.json
+          git -C hub config user.name "github-actions[bot]"
+          git -C hub config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git -C hub diff --cached --quiet; then
+            git -C hub commit -q -m "Caligo Modeler ${CALIGO_VERSION_NAME}: manifesto de atualizacao"
+            git -C hub push -q origin HEAD:main
+          else
+            echo "Manifesto sem alterações"
+          fi
