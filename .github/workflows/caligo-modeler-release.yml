@@ -17,17 +17,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    defaults:
+      run:
+        working-directory: src
     steps:
       - name: Checkout do canal de releases
         uses: actions/checkout@v5
-        with:
-          path: hub
 
       - name: Checkout do código do aplicativo
         uses: actions/checkout@v5
         with:
           repository: KizuriStudio/caligo-modeler
           ref: main
+          path: src
 
       - name: Testes do núcleo C++ (host)
         run: |
@@ -97,11 +99,12 @@ jobs:
         with:
           name: CaligoModeler-${{ env.CALIGO_VERSION_NAME }}
           path: |
-            CaligoModeler.apk
-            sha256.txt
+            src/CaligoModeler.apk
+            src/sha256.txt
           if-no-files-found: error
 
       - name: Publicar release e atualizar manifesto
+        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
           CALIGO_VERSION_NAME: ${{ env.CALIGO_VERSION_NAME }}
@@ -109,8 +112,8 @@ jobs:
         run: |
           set -euo pipefail
           RELEASE_TAG="caligo-modeler-v${CALIGO_VERSION_NAME}"
-          SHA256="$(cut -d' ' -f1 sha256.txt)"
-          SIZE_BYTES="$(stat -c%s CaligoModeler.apk)"
+          SHA256="$(cut -d' ' -f1 src/sha256.txt)"
+          SIZE_BYTES="$(stat -c%s src/CaligoModeler.apk)"
           SIZE_MB="$(awk -v b="$SIZE_BYTES" 'BEGIN { printf "%.1f", b / 1048576 }' | tr . ,)"
 
           cat > release-notes.md <<EOF
@@ -129,13 +132,13 @@ jobs:
           EOF
 
           if gh release view "$RELEASE_TAG" -R KizuriStudio/releases >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" CaligoModeler.apk -R KizuriStudio/releases --clobber
+            gh release upload "$RELEASE_TAG" src/CaligoModeler.apk -R KizuriStudio/releases --clobber
             gh release edit "$RELEASE_TAG" -R KizuriStudio/releases --title "Caligo Modeler ${CALIGO_VERSION_NAME}" --notes-file release-notes.md --latest
           else
-            gh release create "$RELEASE_TAG" CaligoModeler.apk -R KizuriStudio/releases --title "Caligo Modeler ${CALIGO_VERSION_NAME}" --notes-file release-notes.md --latest
+            gh release create "$RELEASE_TAG" src/CaligoModeler.apk -R KizuriStudio/releases --title "Caligo Modeler ${CALIGO_VERSION_NAME}" --notes-file release-notes.md --latest
           fi
 
-          python3 - hub <<'PY'
+          python3 - . <<'PY'
           import datetime
           import json
           import os
@@ -143,7 +146,7 @@ jobs:
 
           root = sys.argv[1]
           version = os.environ["CALIGO_VERSION_NAME"]
-          sha = open("sha256.txt", encoding="utf-8").read().split()[0].strip()
+          sha = open("src/sha256.txt", encoding="utf-8").read().split()[0].strip()
           data = {
               "versionCode": int(os.environ["CALIGO_VERSION_CODE"]),
               "versionName": version,
@@ -159,13 +162,13 @@ jobs:
               handle.write("\n")
           PY
 
-          git -C hub rm -q --ignore-unmatch latest.json
-          git -C hub add caligo-modeler/latest.json
-          git -C hub config user.name "github-actions[bot]"
-          git -C hub config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git -C hub diff --cached --quiet; then
-            git -C hub commit -q -m "Caligo Modeler ${CALIGO_VERSION_NAME}: manifesto de atualizacao"
-            git -C hub push -q origin HEAD:main
+          git rm -q --ignore-unmatch latest.json
+          git add caligo-modeler/latest.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Caligo Modeler ${CALIGO_VERSION_NAME}: manifesto de atualizacao"
+            git push -q origin HEAD:main
           else
             echo "Manifesto sem alterações"
           fi
