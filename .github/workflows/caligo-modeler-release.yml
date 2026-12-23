@@ -30,6 +30,7 @@ jobs:
           repository: KizuriStudio/caligo-modeler
           ref: main
           path: src
+          ssh-key: ${{ secrets.CODE_REPO_DEPLOY_KEY }}
 
       - name: Testes do núcleo C++ (host)
         run: |
