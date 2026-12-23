@@ -1,8 +1,8 @@
 {
-  "versionCode": 10001,
-  "versionName": "1.0.1",
+  "versionCode": 10002,
+  "versionName": "1.0.2",
   "packageName": "me.kizuristudio.caligomodeler",
-  "apkUrl": "https://github.com/KizuriStudio/releases/releases/download/caligo-modeler-v1.0.1/CaligoModeler.apk",
-  "sha256": "646ba270844be3df1a03ef547fab69dc061ab96131cfd2aafa9d61a42d953693",
+  "apkUrl": "https://github.com/KizuriStudio/releases/releases/download/caligo-modeler-v1.0.2/CaligoModeler.apk",
+  "sha256": "fe3f0de0e2fd2152775b9e898503136877c193aabd6854e51af53332a9e621b6",
   "publishedAt": "2026-12-23"
 }
