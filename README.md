@@ -8,7 +8,7 @@ Cada aplicativo tem sua própria pasta neste repositório, com o manifesto de at
 
 | Aplicativo | Plataforma | Download | Manifesto |
 | --- | --- | --- | --- |
-| Caligo Modeler | Android | [CaligoModeler.apk](https://github.com/KizuriStudio/releases/releases/download/caligo-modeler-v1.0.1/CaligoModeler.apk) | [latest.json](caligo-modeler/latest.json) |
+| Caligo Modeler | Android | [CaligoModeler.apk](https://github.com/KizuriStudio/releases/releases/latest/download/CaligoModeler.apk) | [latest.json](caligo-modeler/latest.json) |
 
 ## Manifesto de atualização
 
