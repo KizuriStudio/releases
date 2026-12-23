@@ -30,6 +30,7 @@ jobs:
           repository: KizuriStudio/caligo-modeler
           ref: main
           path: src
+          token: ${{ secrets.CODE_REPO_TOKEN || github.token }}
 
       - name: Testes do núcleo C++ (host)
         run: |
